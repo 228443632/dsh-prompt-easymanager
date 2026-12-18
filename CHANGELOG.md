@@ -27,6 +27,17 @@
 
 ---
 
+## v0.4.1 — 适配 DSH 0.3.0
+
+适配 DSH 0.3.0（在 0.3.0-rc.3 / macOS arm64 / Node 24.22.3 上实测）。
+
+- 兼容声明：`engines.dsh` 增加 `>=0.3.0-rc.3 <0.4.0-0`，`dshReleases` / `evidence` 标注 `0.3.0-rc.3` 为实测。
+- 宿主 API：`agents.roots()` 改为优先 `agents.list()`，旧版保留回退；预览里的工具列表改读 `ctx.tools.getAll(agent)`（`assemble()` 不再返回 `tools`）。
+- 系统提示词日志：0.3.0 起 `system/message` 改为章节增量（`source.sections` / `reset` / `complete`），预览按增量累加出模型实际收到的完整提示词，旧版整段式消息继续兼容。
+- React 19：新会话页的预设下拉框改用 `react-dom/client` 的 `createRoot` 挂载（`ReactDOM.render` 已移除）。
+- 原生段落顺序快照更新到 0.3.0-rc.3（补上 `TOOL_APPLY_PATCH` / `TOOL_PTY_PANEL` / `TOOL_SCHEDULE`）。
+- 修复全新 `DSH_HOME` 下 `prompts/` 目录不存在时保存提示词报 ENOENT 的问题。
+
 ## v0.4.0 — 支持预设 Markdown 导入导出
 
 支持将提示词预设导入或导出为 Markdown 文件。
