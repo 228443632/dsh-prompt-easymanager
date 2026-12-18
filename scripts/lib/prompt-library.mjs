@@ -25,7 +25,7 @@
 //   给人看的组织维度，和「给机器看的插入位置」（order）分开，但**新建时会带出建议 order**。
 //   内置五类，也可以自己写任意字符串（自由分类不会带出建议 order）。
 
-import { readFileSync, writeFileSync, unlinkSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, unlinkSync, existsSync, mkdirSync } from "node:fs";
 import { join, resolve, relative, isAbsolute } from "node:path";
 
 export const MODES = ["none", "append"];
@@ -346,6 +346,8 @@ export function createPromptStore({ catalogPath, baseDir }) {
           return { ok: false, error: err.message };
         }
         try {
+          // 全新 DSH_HOME 里 prompts/ 还不存在 —— 不建目录的话第一次「新建」会 ENOENT
+          mkdirSync(baseDir, { recursive: true });
           writeFileSync(fileAbs, text, "utf8");
         } catch (err) {
           return { ok: false, error: `写正文文件失败：${err?.message ?? String(err)}` };

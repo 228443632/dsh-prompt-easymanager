@@ -8,9 +8,9 @@
 //
 // 这里管的不是文笔，是**读者**：README 只给用户看。
 
-import { readFileSync, existsSync, readdirSync } from "node:fs";
+import { readFileSync, existsSync, realpathSync, readdirSync } from "node:fs";
 import { createSuite } from "./lib/test-harness.mjs";
-import { dirname, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const { ok, eq, done } = createSuite("文档测试");
@@ -682,7 +682,7 @@ const readme = readFileSync(at("README.md"), "utf8");
 //    所以只能按小版本逐个列：
 //
   //        >=0.1.7-rc.2 <0.2.0-0  ||  >=0.2.0-rc.1 <0.2.1-0
-  //        || >=0.2.1-alpha.1 <0.3.0-0
+  //        || >=0.2.1-alpha.1 <0.3.0-0 || >=0.3.0-rc.3 <0.4.0-0
 //
 //    这个语义没法只靠读字符串验 —— 得真的算。所以这里自己实现了一个
 //    **够用的 semver 比较**（只处理 `x.y.z` 和 `x.y.z-pre.n`），
@@ -798,10 +798,10 @@ const readme = readFileSync(at("README.md"), "utf8");
   //
   //    ⚠️ 这几条是当前有证据的版本（0.1.7-rc.2 真跑过，后续版本比对过
   //       依赖包哈希并完成了隔离安装启动）。多放行一个版本 = 声称了没验证过的事。
-  for (const v of ["0.1.7-rc.2", "0.2.0-rc.1", "0.2.0-rc.2", "0.2.1-alpha.1"]) {
+  for (const v of ["0.1.7-rc.2", "0.2.0-rc.1", "0.2.0-rc.2", "0.2.1-alpha.1", "0.3.0-rc.3", "0.3.0"]) {
     eq(satisfies(v, range), true, "  engines.dsh 覆盖了 " + v);
   }
-  for (const v of ["0.1.7-rc.1", "0.3.0-rc.1", "0.3.0", "0.0.9"]) {
+  for (const v of ["0.1.7-rc.1", "0.3.0-rc.1", "0.5.0", "0.4.0-rc.1", "0.0.9"]) {
     eq(satisfies(v, range), false, "  engines.dsh **没有**放行没测过的 " + v);
   }
 
@@ -835,26 +835,58 @@ const readme = readFileSync(at("README.md"), "utf8");
   //
   //    ⚠️ 找不到安装目录就跳过（CI 上可能没有）—— 但**不能静默跳过**，
   //       要打印出来让人知道这条没验。
-  const nm = join(
-    process.env.USERPROFILE ?? process.env.HOME ?? "",
-    ".dsh",
-    "profiles",
-    "node_modules",
-    "@deepseek-ai",
-    "dsh",
-    "package.json",
-  );
-  if (!existsSync(nm)) {
+  //
+  //    ⚠️ 优先看 PATH 上**真正在用的** dsh（全局 CLI）的版本。
+  //       `~/.dsh/profiles/node_modules/@deepseek-ai/dsh` 可能是升级前留下的旧软链
+  //       （本机就死死指着 node 24.15 下的 0.2.2-rc.2），拿它核对会驴唇不对马嘴。
+  const versionAt = (pkgPath) => {
+    try {
+      return JSON.parse(readFileSync(pkgPath, "utf8")).version;
+    } catch {
+      return null;
+    }
+  };
+  let installed = null;
+  let installedFrom = "";
+  for (const dir of String(process.env.PATH ?? "").split(delimiter)) {
+    if (!dir) continue;
+    const bin = join(dir, process.platform === "win32" ? "dsh.cmd" : "dsh");
+    if (!existsSync(bin)) continue;
+    try {
+      const real = realpathSync(bin);
+      const v = versionAt(join(dirname(real), "..", "package.json"));
+      if (v) {
+        installed = v;
+        installedFrom = "PATH " + bin;
+        break;
+      }
+    } catch {
+      /* 下一个 */
+    }
+  }
+  if (!installed) {
+    const nm = join(
+      process.env.USERPROFILE ?? process.env.HOME ?? "",
+      ".dsh",
+      "profiles",
+      "node_modules",
+      "@deepseek-ai",
+      "dsh",
+      "package.json",
+    );
+    installed = versionAt(nm);
+    if (installed) installedFrom = nm;
+  }
+  if (!installed) {
     console.log("    ○ 跳过：本机找不到 dsh 安装目录，没法核对真实运行证据");
   } else {
-    const installed = JSON.parse(readFileSync(nm, "utf8")).version;
     const tested = Object.entries(pkg.dsh.compatibility.evidence ?? {})
       .filter(([, evidence]) => evidence?.level === "tested")
       .map(([k]) => k);
     ok(
       tested.includes(installed),
       "**本机装的版本有真实运行证据**",
-      "装的 " + installed + " vs 有真实运行证据的 " + tested.join(", "),
+      "装的 " + installed + "（" + installedFrom + "） vs 有真实运行证据的 " + tested.join(", "),
     );
   }
 }

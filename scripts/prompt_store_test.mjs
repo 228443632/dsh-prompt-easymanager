@@ -177,4 +177,20 @@ function fresh() {
   eq(kept.category, undefined, "保存别的条目不会给老条目补 category 字段");
 }
 
+// ── 全新 DSH_HOME：prompts/ 目录还不存在 ──────────────────────────────────
+// 0.3.0 隔离环境实测踩到：新建第一条提示词直接 ENOENT「写正文文件失败」。
+// 新装的用户目录里不会有 prompts/，保存时要自己把目录建出来。
+{
+  const dir = mkdtempSync(join(tmpdir(), "pm-store-fresh-"));
+  const pd = join(dir, "prompts"); // 故意不 mkdir
+  const catalogPath = join(pd, "catalog.json");
+  const store = createPromptStore({ catalogPath, baseDir: pd });
+  const r = store.save({ id: "first", name: "第一条", mode: "append", order: 100, text: "全新目录里的正文" });
+  eq(r.ok, true, "prompts/ 不存在也能新建（自动建目录）");
+  eq(r.created, true, "全新目录首次保存标记为新建");
+  eq(existsSync(join(pd, "first.md")), true, "正文文件落在新建的 prompts/ 里");
+  eq(readFileSync(join(pd, "first.md"), "utf8"), "全新目录里的正文", "全新目录写入的正文内容正确");
+  rmSync(dir, { recursive: true, force: true });
+}
+
 done();

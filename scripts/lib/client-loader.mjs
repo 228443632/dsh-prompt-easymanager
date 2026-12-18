@@ -117,6 +117,20 @@ export function createClientSandbox(shims, opts = {}) {
   const requireFn = (id) => {
     if (id === "react") return shims.react;
     if (id === "react-dom") return shims.reactDom;
+    if (id === "react-dom/client") {
+      // React 19 移除了 ReactDOM.render，宿主改从 react-dom/client 取 createRoot。
+      return {
+        createRoot(el) {
+          return {
+            render(node) {
+              if (shims.reactDom && typeof shims.reactDom.render === "function") {
+                shims.reactDom.render(node, el);
+              }
+            },
+          };
+        },
+      };
+    }
     if (id === "@deepseek-ai/dsh-client-ui-primitives") {
       const h = (type, props, children) => shims.react.createElement(type, props, children);
       const icon = (name) => (props) => h("svg", { ...(props || {}), "data-icon": name });

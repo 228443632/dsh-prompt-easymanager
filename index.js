@@ -617,6 +617,16 @@ function applyInner(ctx) {
 
       return { ...sel, sections: s.sectionOverrides };
     },
+    // dsh 0.3.0 起 systemPrompt.assemble() 不再返回工具声明，预览时改从
+    // ctx.tools.getAll(agent) 读取；旧版仍优先用 assembly.tools。
+    listTools: (agent) => {
+      try {
+        const tools = ctx.tools ?? (typeof ctx.get === "function" ? ctx.get("tools") : undefined);
+        return typeof tools?.getAll === "function" ? tools.getAll(agent) : [];
+      } catch {
+        return [];
+      }
+    },
   });
   injector.restore(toInjectorState(readState()));
   activeInjector = injector;
@@ -627,7 +637,15 @@ function applyInner(ctx) {
   hostCtxRef = ctx;
 
   try {
-    const live = ctx.agents?.roots?.();
+    // dsh 0.3.0 起 AgentRegistry 用 list()（返回全部存活 agent，含子代理；
+    // seedAgents 内部仍按 topLevelOnly 过滤）。旧版的 roots() 作兼容回退。
+    const registry = ctx.agents ?? (typeof ctx.get === "function" ? ctx.get("agents") : undefined);
+    const live =
+      typeof registry?.list === "function"
+        ? registry.list()
+        : typeof registry?.roots === "function"
+          ? registry.roots()
+          : null;
     if (live) injector.seedAgents(live);
   } catch {
   }

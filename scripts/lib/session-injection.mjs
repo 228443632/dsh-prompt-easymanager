@@ -109,6 +109,7 @@ export function createSessionInjector({
   saveState,
   topLevelOnly = true,
   getSectionOverrides,
+  listTools,
   isEnabled,
 } = {}) {
   /** 显式指定过的会话：sessionId -> string[]（**空数组 = 显式不注入**） */
@@ -878,6 +879,7 @@ export function createSessionInjector({
         resolvedIds,
         sourceOf,
         getSectionOverrides,
+        listTools,
       });
     },
     /** 卸载用：卸载所有已挂载荷。 */

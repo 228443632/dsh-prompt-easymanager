@@ -25,7 +25,7 @@
   ],
   "engines": {
     "node": "^22.19.0 || >=24.0.0",
-    "dsh": ">=0.1.7-rc.2 <0.2.0-0 || >=0.2.0-rc.1 <0.2.1-0 || >=0.2.1-alpha.1 <0.3.0-0"
+    "dsh": ">=0.1.7-rc.2 <0.2.0-0 || >=0.2.0-rc.1 <0.2.1-0 || >=0.2.1-alpha.1 <0.3.0-0 || >=0.3.0-rc.3 <0.4.0-0"
   },
   "exports": {
     ".": "./index.js",
@@ -130,12 +130,13 @@
     },
     "compatibility": {
       "note": "`dshReleases` 使用 DSH Store 认可的兼容性枚举；详细测试、哈希比对和隔离启动记录见 `evidence`。未列出的版本不声称兼容。",
-      "method": "比对这两个包的 lib/index.js（SHA-256 前 16 位）：dsh-system-prompt = FF422AFAC6BA85F8（17395 字节），dsh-agent-instructions = E15B1A6340EA1CB7（53316 字节）。复现：npm pack @deepseek-ai/<包名>@<版本> 后算哈希。",
+      "method": "比对这两个包的 lib/index.js（SHA-256 前 16 位）：0.1.7-rc.2～0.2.1-alpha.1 = dsh-system-prompt FF422AFAC6BA85F8（17395 字节）、dsh-agent-instructions E15B1A6340EA1CB7（53316 字节）；0.3.0-rc.3 = dsh-system-prompt 8B77EB8261320DCD（32320 字节）、dsh-agent-instructions C625CE069A08949D（84253 字节）。复现：npm pack @deepseek-ai/<包名>@<版本> 后算哈希。",
       "dshReleases": {
         "0.1.7-rc.2": "compatible",
         "0.2.0-rc.1": "compatible",
         "0.2.0-rc.2": "compatible",
-        "0.2.1-alpha.1": "compatible"
+        "0.2.1-alpha.1": "compatible",
+        "0.3.0-rc.3": "compatible"
       },
       "evidence": {
         "0.1.7-rc.2": {
@@ -153,6 +154,10 @@
         "0.2.1-alpha.1": {
           "level": "api-identical-plus-isolated-start",
           "details": "两个提示词包哈希和 0.1.7-rc.2 一致；在隔离 Profile 中完成 tgz 安装、配置合成和启动，插件等待会话连接，未出现加载错误。"
+        },
+        "0.3.0-rc.3": {
+          "level": "tested",
+          "details": "在 macOS arm64、Node 24.22.3 的隔离 DSH_HOME Profile 中安装、启动 Web UI，并用真实会话验证提示词注入、预览与设置页。"
         }
       }
     },

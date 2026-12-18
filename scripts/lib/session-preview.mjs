@@ -19,8 +19,15 @@ function messageTextOf(message) {
 }
 
 /**
- * 读取会话日志里模型最近一次实际收到的 system/message。
- * dsh 只在提示词变化时写入正文，因此要跳过尾部的空清理事件。
+ * 读取会话日志里模型最近一次实际收到的系统提示词。
+ *
+ * dsh 0.3.0 起（自 0.2.2-rc.5），system/message 不再每次都写整段提示词，
+ * 而是按章节增量记录：message.source.sections 里每个活跃章节给一个
+ * contentIndex（指向 message.content 里的实际文本），退役章节只给 name；
+ * source.reset 表示一次全量重建，source.complete 表示独占整段提示词。
+ * 这里按 dsh-system-prompt 的 sectionAdmissions 投影同样的规则累加，
+ * 得到当前生效的完整正文（与 renderPrompt 一致：按 order/name 排序后用
+ * 空行拼接）。旧版整段式 system/message 仍然兼容（source.sections 缺省）。
  */
 function loggedSystemPrompt(agent) {
   let session;
@@ -76,35 +83,101 @@ function loggedSystemPrompt(agent) {
     };
   }
 
-  let last = null;
-  for (let i = sysMsgs.length - 1; i >= 0; i--) {
-    const text = messageTextOf(sysMsgs[i].data?.message);
-    if (text) {
-      last = { event: sysMsgs[i], text };
-      break;
+  const state = { sections: new Map(), complete: false, needsRebuild: false };
+  let legacyText = null;
+  let lastEvent = null;
+  let updates = 0;
+
+  for (const event of events) {
+    if (!event || typeof event !== "object") continue;
+    if (event.type === "compaction/summary") {
+      if (!state.needsRebuild) state.needsRebuild = true;
+      continue;
     }
+    if (event.type !== "system/message") continue;
+    const message = event.data?.message;
+    const source = message?.source;
+    const sectionStates =
+      source && typeof source === "object" && Array.isArray(source.sections)
+        ? source.sections
+        : null;
+
+    if (!sectionStates) {
+      // 旧式整段提示词（或测试里的裸 message）：整体替换；空文本是清理记录，跳过
+      const body = messageTextOf(message).trim();
+      if (!body) continue;
+      state.sections.clear();
+      state.complete = false;
+      state.needsRebuild = true;
+      legacyText = body;
+      lastEvent = event;
+      updates += 1;
+      continue;
+    }
+    const sections = sectionStates;
+    // 空 delta（既非 reset 也没有任何章节）不改变已提交状态
+    if (!source.reset && sections.length === 0) continue;
+    if (source.reset) {
+      state.sections.clear();
+      state.needsRebuild = false;
+    }
+    for (const sec of sections) {
+      if (!sec || typeof sec.name !== "string" || !sec.name) continue;
+      if (sec.state === "retired") {
+        state.sections.delete(sec.name);
+        continue;
+      }
+      const block =
+        Array.isArray(message.content) && Number.isInteger(sec.contentIndex)
+          ? message.content[sec.contentIndex]
+          : undefined;
+      state.sections.set(sec.name, {
+        name: sec.name,
+        order: Number.isFinite(sec.order) ? sec.order : 0,
+        text: block && typeof block.text === "string" ? block.text : "",
+      });
+    }
+    state.complete = source.complete === true;
+    lastEvent = event;
+    updates += 1;
+    legacyText = null;
   }
-  if (!last) {
+
+  const ordered = [...state.sections.values()].sort(
+    (a, b) => a.order - b.order || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0),
+  );
+  let text = ordered
+    .map((section) => section.text.trim())
+    .filter((part) => part.length > 0)
+    .join("\n\n");
+  if (!text && legacyText) text = legacyText;
+
+  if (!text) {
     return {
       ok: false,
-      reason: `找到 ${sysMsgs.length} 条 system/message，但没有一条带正文`,
+      reason:
+        `找到 ${sysMsgs.length} 条 system/message，但没有一条带正文` +
+        (updates === 0 ? "（可能都是空清理/退役事件）" : "（累加后没有活跃章节）"),
       eventCount: events.length,
       messageCount: sysMsgs.length,
+      sectionCount: ordered.length,
     };
   }
 
-  const text = last.text;
   return {
     ok: true,
     text,
     chars: text.length,
     tokens: estimateTokens(text),
-    turn: last.event.data?.turn ?? null,
-    step: last.event.data?.step ?? null,
+    turn: lastEvent?.data?.turn ?? null,
+    step: lastEvent?.data?.step ?? null,
     messageCount: sysMsgs.length,
-    atSeq: last.event.seq ?? null,
-    isLatestEvent: last.event === sysMsgs[sysMsgs.length - 1],
+    atSeq: lastEvent?.seq ?? null,
+    isLatestEvent: lastEvent === sysMsgs[sysMsgs.length - 1],
     eventCount: events.length,
+    sectionCount: ordered.length,
+    complete: state.complete,
+    format: legacyText ? "legacy" : "sections",
   };
 }
 
@@ -120,6 +193,7 @@ export async function previewSession({
   resolvedIds,
   sourceOf,
   getSectionOverrides,
+  listTools,
 } = {}) {
   const agent = typeof findAgent === "function" ? findAgent(sessionId) : undefined;
   if (!agent) return { error: "该会话的 agent 未加载，无法预览", outcome: "awaiting-agent" };
@@ -160,7 +234,17 @@ export async function previewSession({
     name: context.name,
     ...cut(context.text),
   }));
-  const tools = (assembly?.tools ?? []).map((tool) => {
+  // dsh 0.3.0 起 systemPrompt.assemble() 不再返回 tools（工具改由 ctx.tools
+  // 单独提供）；旧版用 assembly.tools，新版回退到宿主注入的 listTools。
+  let rawTools = Array.isArray(assembly?.tools) ? assembly.tools : null;
+  if (!rawTools) {
+    try {
+      rawTools = typeof listTools === "function" ? listTools(agent) : [];
+    } catch {
+      rawTools = [];
+    }
+  }
+  const tools = (rawTools ?? []).map((tool) => {
     let schemaText = "";
     try {
       schemaText = JSON.stringify(tool?.parameters ?? {});
@@ -267,4 +351,3 @@ export async function previewSession({
     conflict,
   };
 }
-

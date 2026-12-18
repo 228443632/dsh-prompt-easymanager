@@ -10,7 +10,8 @@ window.__ModuleLoader__.load({
   factory: (require) => {
     var module = { exports: {} };
     var react = require("react");
-    var reactDom = require("react-dom");
+    // React 19 移除了 ReactDOM.render：改用 react-dom/client 的 createRoot。
+    var reactDomClient = require("react-dom/client");
 
     function create(api) {
       var document = api.document;
@@ -30,7 +31,7 @@ window.__ModuleLoader__.load({
               hero: mods[3],
             });
             if (typeof picker.installStyles === "function") picker.installStyles();
-            reactDom.render(react.createElement(picker.HeroPresetChip, { container: box }), box);
+            reactDomClient.createRoot(box).render(react.createElement(picker.HeroPresetChip, { container: box }));
           } catch (err) {
             console.error("[" + PLUGIN_ID + "] hero 下拉框挂载失败：" + (err && err.message));
           }

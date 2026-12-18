@@ -702,6 +702,110 @@ rmSync(dir, { recursive: true, force: true });
   ok(p.logged.reason.includes("没有一条带正文"), "原因写清楚，不是含糊的『取不到』");
 }
 
+// ── 26b. logged（dsh 0.3.0+）：按章节增量累加，退役/排序/reset ────────────────
+{
+  const sysEvent = (seq, turn, source, texts) => ({
+    seq,
+    type: "system/message",
+    data: {
+      turn,
+      step: 0,
+      message: {
+        source: { kind: "system-prompt", ...source },
+        content: texts.map((text) => ({ type: "text", text })),
+      },
+    },
+  });
+  const h = makeAgent("session-logdelta", {
+    assemble: async () => ({ sections: [], contexts: [], tools: [], variables: {} }),
+    events: [
+      { seq: 1, type: "user/message", data: {} },
+      sysEvent(
+        2,
+        1,
+        {
+          sections: [
+            { name: "harness:identity", order: 10, contentIndex: 0, state: "active" },
+            { name: "tool:bash", order: 100, contentIndex: 1, state: "active" },
+          ],
+        },
+        ["身份原版", "bash 说明"],
+      ),
+      sysEvent(
+        3,
+        2,
+        { sections: [{ name: "harness:identity", order: 10, contentIndex: 0, state: "active" }] },
+        ["身份改版"],
+      ),
+      sysEvent(
+        4,
+        3,
+        {
+          sections: [
+            { name: "tool:bash", state: "retired" },
+            { name: "prompt-manager:x", order: 5, contentIndex: 0, state: "active" },
+          ],
+        },
+        ["自加段"],
+      ),
+    ],
+  });
+  const { inj } = freshInjector();
+  inj.seedAgents([h.agent]);
+  const p = await inj.preview("session-logdelta");
+  eq(p.logged.ok, true, "章节增量能累加出正文");
+  eq(p.logged.text, "自加段\n\n身份改版", "增量更新 + 未动章节保留 + 退役删除 + 按 order 排序");
+  eq(p.logged.turn, 3, "轮次跟最后一条章节事件");
+  eq(p.logged.sectionCount, 2, "报出活跃章节数");
+  eq(p.logged.format, "sections", "标明是章节式");
+}
+
+// ── 26c. logged（dsh 0.3.0+）：reset 清空旧章节后重建 ─────────────────────────
+{
+  const h = makeAgent("session-logreset", {
+    assemble: async () => ({ sections: [], contexts: [], tools: [], variables: {} }),
+    events: [
+      {
+        seq: 1,
+        type: "system/message",
+        data: {
+          turn: 1,
+          step: 0,
+          message: {
+            source: {
+              kind: "system-prompt",
+              sections: [{ name: "harness:identity", order: 10, contentIndex: 0, state: "active" }],
+            },
+            content: [{ type: "text", text: "旧身份" }],
+          },
+        },
+      },
+      {
+        seq: 2,
+        type: "system/message",
+        data: {
+          turn: 2,
+          step: 0,
+          message: {
+            source: {
+              kind: "system-prompt",
+              reset: true,
+              sections: [{ name: "harness:identity", order: 10, contentIndex: 0, state: "active" }],
+            },
+            content: [{ type: "text", text: "全新身份" }],
+          },
+        },
+      },
+    ],
+  });
+  const { inj } = freshInjector();
+  inj.seedAgents([h.agent]);
+  const p = await inj.preview("session-logreset");
+  eq(p.logged.ok, true, "reset 后仍能读到正文");
+  eq(p.logged.text, "全新身份", "reset 清掉了不再出现的旧章节");
+  eq(p.logged.sectionCount, 1, "reset 后只剩一个新章节");
+}
+
 // ── 21. preview 的「本插件增量」：段落改写那块真的算得对 ────────────────────
 //
 // ⚠️ 上面 18 那个会话没有改写，所以 `overridesDeltaTokens` 是 0 ——
